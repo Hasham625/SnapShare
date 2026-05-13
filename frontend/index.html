@@ -1,0 +1,450 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>SnapShare — Serverless Image Platform</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&family=JetBrains+Mono:wght@500&display=swap" rel="stylesheet" />
+<link rel="stylesheet" href="style.css" />
+</head>
+<body>
+
+<!-- ============== AUTH SCREEN ============== -->
+<div id="authSection" class="auth-shell">
+  <div class="auth-card">
+    <div class="brand">
+      <div class="brand-mark">
+        <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+      </div>
+      <div>
+        <h1 class="brand-name">SnapShare</h1>
+        <p class="brand-tag">Serverless Image Platform</p>
+      </div>
+    </div>
+
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-tab="login" role="tab">Sign in</button>
+      <button class="tab" data-tab="signup" role="tab">Create account</button>
+    </div>
+
+    <form id="loginForm" class="authForm active">
+      <label>Email
+        <input type="email" id="loginEmail" placeholder="you@example.com" autocomplete="email" required />
+      </label>
+      <label>Password
+        <input type="password" id="loginPassword" placeholder="••••••••" autocomplete="current-password" required />
+      </label>
+      <button type="submit" class="btn-primary">Sign in →</button>
+    </form>
+
+    <form id="signupForm" class="authForm">
+      <label>Username
+        <input type="text" id="signupName" placeholder="e.g. Ricardo" autocomplete="name" required />
+      </label>
+      <label>Email
+        <input type="email" id="signupEmail" placeholder="you@example.com" required />
+      </label>
+      <label>Password
+        <input type="password" id="signupPassword" placeholder="Minimum 8 characters" required />
+      </label>
+      <button type="submit" class="btn-primary">Create account →</button>
+    </form>
+
+    <form id="confirmForm" class="authForm">
+      <p class="form-hint">We sent a 6-digit verification code to <strong id="confirmEmailDisplay">your inbox</strong>. Enter it below to activate your account.</p>
+      <input type="hidden" id="confirmEmail" />
+      <label>Verification code
+        <input type="text" id="confirmCode" placeholder="6-digit code" inputmode="numeric" autocomplete="one-time-code" required />
+      </label>
+      <button type="submit" class="btn-primary">Verify account →</button>
+      <button type="button" id="backToSignup" class="btn-ghost" style="width:100%">Use a different email</button>
+    </form>
+
+    <p id="authMessage" class="auth-message"></p>
+
+    <div class="auth-footer">
+      <span class="dot"></span> Powered by AWS Cognito · Lambda · DynamoDB
+    </div>
+  </div>
+</div>
+
+<!-- ============== APP SHELL ============== -->
+<div id="appSection" class="app-shell" hidden>
+
+  <aside class="sidebar">
+    <div class="brand sidebar-brand">
+      <div class="brand-mark">
+        <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+      </div>
+      <span class="brand-name">SnapShare</span>
+    </div>
+
+    <nav class="nav">
+      <div class="nav-section-label">Browse</div>
+      <button id="feedBtn" class="nav-item active">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7"/><rect x="14" y="3" width="7" height="7"/><rect x="3" y="14" width="7" height="7"/><rect x="14" y="14" width="7" height="7"/></svg>
+        Feed
+      </button>
+      <button id="navSearch" class="nav-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+        Search
+      </button>
+      <button id="navUpload" class="nav-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+        Upload
+      </button>
+
+      <div class="nav-section-label">Account</div>
+      <button id="navProfile" class="nav-item">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        My Profile
+      </button>
+
+      <div class="nav-section-label admin-only" hidden>Administration</div>
+      <button id="navDashboard" class="nav-item admin-only" hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="20" x2="18" y2="10"/><line x1="12" y1="20" x2="12" y2="4"/><line x1="6" y1="20" x2="6" y2="14"/></svg>
+        Dashboard
+      </button>
+      <button id="navAdmin" class="nav-item admin-only" hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>
+        Manage Users
+      </button>
+      <button id="navActivity" class="nav-item admin-only" hidden>
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"/></svg>
+        Activity Log
+      </button>
+    </nav>
+
+    <div class="sidebar-footer">
+      <div class="user-pill">
+        <div class="avatar" id="avatar">?</div>
+        <div class="user-meta">
+          <div class="user-email" id="userEmail"></div>
+          <div class="user-role" id="userRoleLabel">Member</div>
+        </div>
+      </div>
+      <button id="logoutBtn" class="btn-ghost" hidden>Sign out</button>
+    </div>
+  </aside>
+
+  <main class="main">
+
+    <header class="topbar">
+      <div>
+        <h2 id="galleryTitle" class="page-title">Public Feed</h2>
+        <p class="page-sub" id="pageSub">Latest images shared across the platform.</p>
+      </div>
+      <div class="topbar-actions">
+        <button id="bellBtn" class="bell-btn" aria-label="Notifications">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>
+          <span class="bell-badge" id="bellBadge" hidden>0</span>
+        </button>
+        <div class="stat">
+          <span class="stat-label">Items</span>
+          <span class="stat-value" id="statCount">—</span>
+        </div>
+      </div>
+
+      <!-- Notifications dropdown -->
+      <div id="notifPanel" class="notif-panel" hidden>
+        <div class="notif-head">
+          <strong>Recent activity</strong>
+          <button id="notifClose" class="icon-btn">×</button>
+        </div>
+        <div id="notifList" class="notif-list">
+          <div class="notif-empty">No recent activity.</div>
+        </div>
+      </div>
+    </header>
+
+    <!-- Upload panel (admin only) -->
+    <section id="uploadPanel" class="panel" hidden>
+      <div class="panel-head">
+        <h3>Upload an image</h3>
+        <span class="badge">S3 → SQS → Lambda → Rekognition</span>
+      </div>
+      <div class="drop-zone" id="dropZone">
+        <input type="file" id="fileInput" accept="image/*" hidden />
+        <div class="drop-inner">
+          <svg width="40" height="40" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
+          <div class="drop-text">
+            <strong>Drop an image here</strong>
+            <span>or click to browse · JPG, PNG, up to 10 MB</span>
+          </div>
+        </div>
+        <div class="file-preview" id="filePreview" hidden></div>
+      </div>
+      <div class="upload-row">
+        <input type="text" id="captionInput" placeholder="Add a caption (optional)" class="text-input" />
+        <button id="uploadBtn" class="btn-primary">Upload</button>
+      </div>
+      <p id="uploadStatus" class="status-text"></p>
+    </section>
+
+    <!-- Search panel -->
+    <section id="searchPanel" class="panel" hidden>
+      <div class="panel-head">
+        <h3>Search by AI-detected tag</h3>
+        <span class="badge">DynamoDB · TAG# partition</span>
+      </div>
+      <div class="search-row">
+        <input type="text" id="searchInput" placeholder="e.g. dog, beach, food, person" class="text-input" />
+        <button id="searchBtn" class="btn-primary">Search</button>
+      </div>
+      <div class="tag-suggestions">
+        <span class="tag-suggest" data-tag="person">person</span>
+        <span class="tag-suggest" data-tag="dog">dog</span>
+        <span class="tag-suggest" data-tag="food">food</span>
+        <span class="tag-suggest" data-tag="outdoors">outdoors</span>
+        <span class="tag-suggest" data-tag="nature">nature</span>
+      </div>
+    </section>
+
+    <!-- My Profile panel -->
+    <section id="profilePanel" hidden>
+      <div class="profile-hero">
+        <div class="profile-avatar" id="profileAvatar">?</div>
+        <div class="profile-meta">
+          <h2 id="profileName">—</h2>
+          <p class="profile-sub" id="profileEmail">—</p>
+          <div class="profile-pills">
+            <span class="role-pill" id="profileRolePill">user</span>
+            <span class="status-pill ok" id="profileStatusPill">Active</span>
+          </div>
+        </div>
+        <div class="profile-stats">
+          <div>
+            <div class="kpi-num" id="profileUploadCount">0</div>
+            <div class="kpi-label">Uploads</div>
+          </div>
+        </div>
+      </div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h3>My uploads</h3>
+          <span class="badge" id="profileUploadsBadge">0 items</span>
+        </div>
+        <div id="profileUploadsGrid" class="gallery"></div>
+        <div id="profileEmptyMsg" class="empty-state" hidden>
+          <p>You haven't uploaded anything yet.</p>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h3>Security</h3>
+          <span class="badge">Cognito</span>
+        </div>
+        <form id="passwordForm" class="profile-form">
+          <label>Current password
+            <input type="password" id="pwdCurrent" required />
+          </label>
+          <label>New password
+            <input type="password" id="pwdNew" placeholder="Minimum 8 characters" required />
+          </label>
+          <button type="submit" class="btn-primary">Change password</button>
+          <p id="pwdStatus" class="status-text"></p>
+        </form>
+      </section>
+    </section>
+
+    <!-- Activity Log panel (admin only) -->
+    <section id="activityPanel" hidden>
+      <section class="panel">
+        <div class="panel-head">
+          <h3>Audit trail</h3>
+          <span class="badge">DynamoDB · PK=ACTIVITY</span>
+        </div>
+        <div id="activityList" class="activity-list">
+          <div class="empty-state" style="padding:20px"><p>Loading...</p></div>
+        </div>
+      </section>
+    </section>
+
+    <!-- Dashboard panel (admin only) -->
+    <section id="dashboardPanel" hidden>
+      <div class="stat-grid">
+        <div class="stat-card">
+          <div class="stat-card-label">Total Users</div>
+          <div class="stat-card-value" id="kpiUsers">—</div>
+          <div class="stat-card-sub" id="kpiUsersSub">—</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card-label">Administrators</div>
+          <div class="stat-card-value" id="kpiAdmins">—</div>
+          <div class="stat-card-sub">privileged accounts</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card-label">Images</div>
+          <div class="stat-card-value" id="kpiImages">—</div>
+          <div class="stat-card-sub">in DynamoDB feed</div>
+        </div>
+        <div class="stat-card">
+          <div class="stat-card-label">Unique Tags</div>
+          <div class="stat-card-value" id="kpiTags">—</div>
+          <div class="stat-card-sub">detected by Rekognition</div>
+        </div>
+      </div>
+
+      <div class="dash-grid">
+        <section class="panel">
+          <div class="panel-head">
+            <h3>Top Tags</h3>
+            <span class="badge">Rekognition labels</span>
+          </div>
+          <div id="topTagsList" class="bar-list"></div>
+        </section>
+
+        <section class="panel">
+          <div class="panel-head">
+            <h3>Top Uploaders</h3>
+            <span class="badge">by image count</span>
+          </div>
+          <div id="topUploadersList" class="bar-list"></div>
+        </section>
+      </div>
+
+      <section class="panel">
+        <div class="panel-head">
+          <h3>Recent Uploads</h3>
+          <span class="badge">last 8 from FEED GSI</span>
+        </div>
+        <div id="recentUploadsGrid" class="gallery"></div>
+      </section>
+    </section>
+
+    <!-- Admin Users panel -->
+    <section id="adminPanel" class="panel" hidden>
+      <div class="panel-head">
+        <h3>All users</h3>
+        <div style="display:flex;gap:8px;align-items:center">
+          <span class="badge">Cognito · ListUsers + DynamoDB</span>
+          <button id="openCreateUser" class="btn-primary" style="padding:6px 12px;font-size:12.5px">+ Create user</button>
+        </div>
+      </div>
+      <div id="adminUsersWrap" class="admin-users-wrap">
+        <div class="empty-state" style="padding:24px">
+          <p>Loading users...</p>
+        </div>
+      </div>
+    </section>
+
+    <!-- Gallery -->
+    <section class="gallery-wrap">
+      <div id="gallery" class="gallery"></div>
+      <div id="emptyState" class="empty-state" hidden>
+        <svg width="48" height="48" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>
+        <h4>No images yet</h4>
+        <p>Upload your first image to see it appear here with AI-generated tags.</p>
+      </div>
+    </section>
+
+  </main>
+</div>
+
+<!-- Image detail modal -->
+<div id="imageModal" class="modal-shell" hidden>
+  <div class="modal-backdrop" data-close></div>
+  <div class="modal-card">
+    <button class="modal-close" data-close aria-label="Close">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+    </button>
+    <div class="modal-image-wrap">
+      <img id="modalImage" alt="" />
+    </div>
+    <div class="modal-details">
+      <div class="modal-section">
+        <div class="modal-label">Caption</div>
+        <div id="modalCaption" class="modal-caption">—</div>
+      </div>
+      <div class="modal-section">
+        <div class="modal-label">Uploader</div>
+        <div id="modalUploader" class="modal-meta">—</div>
+      </div>
+      <div class="modal-section">
+        <div class="modal-label">Uploaded</div>
+        <div id="modalCreatedAt" class="modal-meta">—</div>
+      </div>
+      <div class="modal-section">
+        <div class="modal-label">AI Tags</div>
+        <div id="modalTags" class="tags"></div>
+      </div>
+      <div class="modal-section like-row">
+        <button id="modalLikeBtn" class="like-btn">
+          <svg id="modalLikeIcon" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z"/></svg>
+          <span id="modalLikeCount">0</span>
+        </button>
+      </div>
+
+      <div class="modal-section">
+        <div class="modal-label">Comments (<span id="modalCommentCount">0</span>)</div>
+        <div id="modalComments" class="comments-list"></div>
+        <form id="commentForm" class="comment-form">
+          <input type="text" id="commentInput" placeholder="Write a comment..." maxlength="500" />
+          <button type="submit" class="btn-primary" style="padding:8px 12px">Post</button>
+        </form>
+      </div>
+
+      <div class="modal-actions">
+        <a id="modalDownload" class="btn-ghost" target="_blank" rel="noopener" download>Download</a>
+        <button id="modalDelete" class="btn-danger" hidden>Delete image</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- Create User modal -->
+<div id="createUserModal" class="modal-shell" hidden>
+  <div class="modal-backdrop" data-close-create></div>
+  <div class="confirm-card" style="max-width:440px;text-align:left">
+    <h3 style="text-align:center">Invite new user</h3>
+    <p class="confirm-body" style="text-align:center">Cognito will email a temporary password to the user. They'll be required to change it on first login.</p>
+    <form id="createUserForm" style="display:flex;flex-direction:column;gap:12px">
+      <label>Full name
+        <input type="text" id="newUserName" required class="text-input" placeholder="e.g. Maria Lopez" />
+      </label>
+      <label>Email
+        <input type="email" id="newUserEmail" required class="text-input" placeholder="user@example.com" />
+      </label>
+      <label>Role
+        <select id="newUserRole" class="text-input">
+          <option value="user">Viewer (read-only)</option>
+          <option value="admin">Administrator</option>
+        </select>
+      </label>
+      <div class="confirm-actions" style="margin-top:6px">
+        <button type="button" class="btn-ghost" data-close-create>Cancel</button>
+        <button type="submit" class="btn-primary">Create user</button>
+      </div>
+      <p id="createUserStatus" class="status-text"></p>
+    </form>
+  </div>
+</div>
+
+<!-- Confirm modal -->
+<div id="confirmModal" class="modal-shell" hidden>
+  <div class="modal-backdrop" data-close-confirm></div>
+  <div class="confirm-card">
+    <div class="confirm-icon">
+      <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.29 3.86 1.82 18a2 2 0 0 0 1.71 3h16.94a2 2 0 0 0 1.71-3L13.71 3.86a2 2 0 0 0-3.42 0z"/><line x1="12" y1="9" x2="12" y2="13"/><line x1="12" y1="17" x2="12.01" y2="17"/></svg>
+    </div>
+    <h3 id="confirmTitle">Are you sure?</h3>
+    <p id="confirmBody" class="confirm-body">This action cannot be undone.</p>
+    <div class="confirm-actions">
+      <button class="btn-ghost" data-close-confirm>Cancel</button>
+      <button id="confirmOk" class="btn-danger">Confirm</button>
+    </div>
+  </div>
+</div>
+
+<!-- Toast container -->
+<div id="toastHost" class="toast-host" aria-live="polite"></div>
+
+<script src="https://cdn.jsdelivr.net/npm/amazon-cognito-identity-js@6.3.7/dist/amazon-cognito-identity.min.js"></script>
+<script src="config.js"></script>
+<script src="app.js"></script>
+</body>
+</html>

@@ -1,0 +1,526 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: SnapShare - Serverless Image Processing & Sharing Platform
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 30
+    MemorySize: 512
+    Environment:
+      Variables:
+        TABLE_NAME: !Ref SnapShareTable
+        UPLOADS_BUCKET: !Ref UploadsBucket
+        PROCESSED_BUCKET: !Ref ProcessedBucket
+        CLOUDFRONT_DOMAIN: !GetAtt CloudFrontDistribution.DomainName
+        ADMIN_ALLOWED_IPS: !Ref AdminAllowedIps
+
+Parameters:
+  ProjectName:
+    Type: String
+    Default: snapshare
+  AdminAllowedIps:
+    Type: String
+    Default: ""
+    Description: Comma-separated list of source IPv4 addresses allowed to use admin features. Empty = no IP restriction.
+
+Resources:
+
+  # ---------- S3 BUCKETS ----------
+  UploadsBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${ProjectName}-uploads-${AWS::AccountId}"
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [PUT, POST, GET]
+            AllowedOrigins: ['*']
+            MaxAge: 3000
+      LifecycleConfiguration:
+        Rules:
+          - Id: DeleteOriginalsAfter7Days
+            Status: Enabled
+            ExpirationInDays: 7
+
+  ProcessedBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${ProjectName}-processed-${AWS::AccountId}"
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: false
+        BlockPublicPolicy: false
+        IgnorePublicAcls: false
+        RestrictPublicBuckets: false
+      CorsConfiguration:
+        CorsRules:
+          - AllowedHeaders: ['*']
+            AllowedMethods: [GET]
+            AllowedOrigins: ['*']
+
+  ProcessedBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref ProcessedBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: '*'
+            Action: s3:GetObject
+            Resource: !Sub "${ProcessedBucket.Arn}/*"
+
+  FrontendBucket:
+    Type: AWS::S3::Bucket
+    Properties:
+      BucketName: !Sub "${ProjectName}-frontend-${AWS::AccountId}"
+      WebsiteConfiguration:
+        IndexDocument: index.html
+        ErrorDocument: index.html
+      PublicAccessBlockConfiguration:
+        BlockPublicAcls: false
+        BlockPublicPolicy: false
+        IgnorePublicAcls: false
+        RestrictPublicBuckets: false
+
+  FrontendBucketPolicy:
+    Type: AWS::S3::BucketPolicy
+    Properties:
+      Bucket: !Ref FrontendBucket
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal: '*'
+            Action: s3:GetObject
+            Resource: !Sub "${FrontendBucket.Arn}/*"
+
+  # ---------- CLOUDFRONT ----------
+  CloudFrontDistribution:
+    Type: AWS::CloudFront::Distribution
+    Properties:
+      DistributionConfig:
+        Enabled: true
+        DefaultRootObject: index.html
+        Origins:
+          - Id: ProcessedOrigin
+            DomainName: !Sub "${ProcessedBucket}.s3.${AWS::Region}.amazonaws.com"
+            S3OriginConfig: {}
+        DefaultCacheBehavior:
+          TargetOriginId: ProcessedOrigin
+          ViewerProtocolPolicy: redirect-to-https
+          AllowedMethods: [GET, HEAD]
+          CachedMethods: [GET, HEAD]
+          ForwardedValues:
+            QueryString: false
+        PriceClass: PriceClass_100
+
+  # ---------- DYNAMODB ----------
+  SnapShareTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      TableName: !Sub "${ProjectName}-table"
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions:
+        - AttributeName: PK
+          AttributeType: S
+        - AttributeName: SK
+          AttributeType: S
+        - AttributeName: GSI1PK
+          AttributeType: S
+        - AttributeName: GSI1SK
+          AttributeType: S
+      KeySchema:
+        - AttributeName: PK
+          KeyType: HASH
+        - AttributeName: SK
+          KeyType: RANGE
+      GlobalSecondaryIndexes:
+        - IndexName: GSI1
+          KeySchema:
+            - AttributeName: GSI1PK
+              KeyType: HASH
+            - AttributeName: GSI1SK
+              KeyType: RANGE
+          Projection:
+            ProjectionType: ALL
+
+  # ---------- SQS ----------
+  ProcessingQueue:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${ProjectName}-processing-queue"
+      VisibilityTimeout: 90
+      RedrivePolicy:
+        deadLetterTargetArn: !GetAtt ProcessingDLQ.Arn
+        maxReceiveCount: 3
+
+  ProcessingDLQ:
+    Type: AWS::SQS::Queue
+    Properties:
+      QueueName: !Sub "${ProjectName}-processing-dlq"
+
+  ProcessingQueuePolicy:
+    Type: AWS::SQS::QueuePolicy
+    Properties:
+      Queues: [!Ref ProcessingQueue]
+      PolicyDocument:
+        Statement:
+          - Effect: Allow
+            Principal:
+              Service: s3.amazonaws.com
+            Action: sqs:SendMessage
+            Resource: !GetAtt ProcessingQueue.Arn
+            Condition:
+              ArnLike:
+                aws:SourceArn: !Sub "arn:aws:s3:::${ProjectName}-uploads-${AWS::AccountId}"
+
+  # NOTE: S3 -> SQS notification is configured post-deploy via AWS CLI
+  # (see README) to avoid circular dependency between bucket and queue policy.
+
+  # ---------- COGNITO ----------
+  UserPool:
+    Type: AWS::Cognito::UserPool
+    Properties:
+      UserPoolName: !Sub "${ProjectName}-userpool"
+      AutoVerifiedAttributes: [email]
+      UsernameAttributes: [email]
+      Policies:
+        PasswordPolicy:
+          MinimumLength: 8
+          RequireUppercase: false
+          RequireLowercase: false
+          RequireNumbers: false
+          RequireSymbols: false
+      Schema:
+        - Name: email
+          Required: true
+          Mutable: true
+
+  UserPoolClient:
+    Type: AWS::Cognito::UserPoolClient
+    Properties:
+      UserPoolId: !Ref UserPool
+      ClientName: !Sub "${ProjectName}-client"
+      GenerateSecret: false
+      ExplicitAuthFlows:
+        - ALLOW_USER_PASSWORD_AUTH
+        - ALLOW_REFRESH_TOKEN_AUTH
+        - ALLOW_USER_SRP_AUTH
+
+  AdminGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: admin
+      UserPoolId: !Ref UserPool
+      Description: Admin users with upload and management privileges
+      Precedence: 1
+
+  UserGroup:
+    Type: AWS::Cognito::UserPoolGroup
+    Properties:
+      GroupName: user
+      UserPoolId: !Ref UserPool
+      Description: Regular users with read-only access
+      Precedence: 10
+
+  # ---------- LAMBDAS ----------
+  PresignUploadFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-presign-upload"
+      CodeUri: functions/presign_upload/
+      Handler: app.handler
+      Policies:
+        - S3WritePolicy: { BucketName: !Ref UploadsBucket }
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /presign
+            Method: post
+            RestApiId: !Ref ApiGateway
+
+  AdminUsersFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-admin-users"
+      CodeUri: functions/admin_users/
+      Handler: app.handler
+      Environment:
+        Variables:
+          USER_POOL_ID: !Ref UserPool
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref SnapShareTable }
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cognito-idp:ListUsers
+                - cognito-idp:AdminListGroupsForUser
+              Resource: !GetAtt UserPool.Arn
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /admin/users
+            Method: get
+            RestApiId: !Ref ApiGateway
+
+  StatsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-stats"
+      CodeUri: functions/stats/
+      Handler: app.handler
+      Environment:
+        Variables:
+          USER_POOL_ID: !Ref UserPool
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref SnapShareTable }
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cognito-idp:ListUsers
+                - cognito-idp:AdminListGroupsForUser
+              Resource: !GetAtt UserPool.Arn
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /stats
+            Method: get
+            RestApiId: !Ref ApiGateway
+
+  LikesFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-likes"
+      CodeUri: functions/likes/
+      Handler: app.handler
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref SnapShareTable }
+      Events:
+        ToggleLike:
+          Type: Api
+          Properties:
+            Path: /images/{imageId}/like
+            Method: post
+            RestApiId: !Ref ApiGateway
+
+  CommentsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-comments"
+      CodeUri: functions/comments/
+      Handler: app.handler
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref SnapShareTable }
+      Events:
+        List:
+          Type: Api
+          Properties:
+            Path: /images/{imageId}/comments
+            Method: get
+            RestApiId: !Ref ApiGateway
+        Create:
+          Type: Api
+          Properties:
+            Path: /images/{imageId}/comments
+            Method: post
+            RestApiId: !Ref ApiGateway
+        Delete:
+          Type: Api
+          Properties:
+            Path: /images/{imageId}/comments/{commentId}
+            Method: delete
+            RestApiId: !Ref ApiGateway
+
+  MeFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-me"
+      CodeUri: functions/me/
+      Handler: app.handler
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref SnapShareTable }
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /me
+            Method: get
+            RestApiId: !Ref ApiGateway
+
+  AdminCreateUserFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-admin-create-user"
+      CodeUri: functions/admin_create_user/
+      Handler: app.handler
+      Environment:
+        Variables:
+          USER_POOL_ID: !Ref UserPool
+      Policies:
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cognito-idp:AdminCreateUser
+                - cognito-idp:AdminAddUserToGroup
+              Resource: !GetAtt UserPool.Arn
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /admin/users
+            Method: post
+            RestApiId: !Ref ApiGateway
+
+  ActivityLogFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-activity-log"
+      CodeUri: functions/activity_log/
+      Handler: app.handler
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref SnapShareTable }
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /admin/activity
+            Method: get
+            RestApiId: !Ref ApiGateway
+
+  AdminActionsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-admin-actions"
+      CodeUri: functions/admin_actions/
+      Handler: app.handler
+      Environment:
+        Variables:
+          USER_POOL_ID: !Ref UserPool
+      Policies:
+        - DynamoDBCrudPolicy: { TableName: !Ref SnapShareTable }
+        - S3CrudPolicy: { BucketName: !Ref ProcessedBucket }
+        - Statement:
+            - Effect: Allow
+              Action:
+                - cognito-idp:AdminAddUserToGroup
+                - cognito-idp:AdminRemoveUserFromGroup
+                - cognito-idp:AdminEnableUser
+                - cognito-idp:AdminDisableUser
+                - cognito-idp:AdminDeleteUser
+              Resource: !GetAtt UserPool.Arn
+      Events:
+        ChangeRole:
+          Type: Api
+          Properties:
+            Path: /admin/users/{username}/role
+            Method: post
+            RestApiId: !Ref ApiGateway
+        ChangeStatus:
+          Type: Api
+          Properties:
+            Path: /admin/users/{username}/status
+            Method: post
+            RestApiId: !Ref ApiGateway
+        DeleteUser:
+          Type: Api
+          Properties:
+            Path: /admin/users/{username}
+            Method: delete
+            RestApiId: !Ref ApiGateway
+        DeleteImage:
+          Type: Api
+          Properties:
+            Path: /admin/images/{imageId}
+            Method: delete
+            RestApiId: !Ref ApiGateway
+
+  ProcessImageFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-process-image"
+      CodeUri: functions/process_image/
+      Handler: app.handler
+      Timeout: 60
+      MemorySize: 1024
+      Policies:
+        - S3ReadPolicy: { BucketName: !Ref UploadsBucket }
+        - S3WritePolicy: { BucketName: !Ref ProcessedBucket }
+        - DynamoDBCrudPolicy: { TableName: !Ref SnapShareTable }
+        - Statement:
+            - Effect: Allow
+              Action:
+                - rekognition:DetectLabels
+                - rekognition:DetectModerationLabels
+              Resource: '*'
+      Events:
+        SQSEvent:
+          Type: SQS
+          Properties:
+            Queue: !GetAtt ProcessingQueue.Arn
+            BatchSize: 1
+
+  ListFeedFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-list-feed"
+      CodeUri: functions/list_feed/
+      Handler: app.handler
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref SnapShareTable }
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /feed
+            Method: get
+            RestApiId: !Ref ApiGateway
+
+  SearchTagsFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      FunctionName: !Sub "${ProjectName}-search-tags"
+      CodeUri: functions/search_tags/
+      Handler: app.handler
+      Policies:
+        - DynamoDBReadPolicy: { TableName: !Ref SnapShareTable }
+      Events:
+        Api:
+          Type: Api
+          Properties:
+            Path: /search
+            Method: get
+            RestApiId: !Ref ApiGateway
+
+  # ---------- API GATEWAY ----------
+  ApiGateway:
+    Type: AWS::Serverless::Api
+    Properties:
+      StageName: prod
+      Cors:
+        AllowMethods: "'GET,POST,OPTIONS'"
+        AllowHeaders: "'Content-Type,Authorization'"
+        AllowOrigin: "'*'"
+
+Outputs:
+  ApiUrl:
+    Description: API Gateway endpoint URL
+    Value: !Sub "https://${ApiGateway}.execute-api.${AWS::Region}.amazonaws.com/prod"
+  UploadsBucket:
+    Value: !Ref UploadsBucket
+  ProcessedBucket:
+    Value: !Ref ProcessedBucket
+  FrontendBucketUrl:
+    Description: Static website URL
+    Value: !Sub "http://${FrontendBucket}.s3-website-${AWS::Region}.amazonaws.com"
+  CloudFrontDomain:
+    Value: !GetAtt CloudFrontDistribution.DomainName
+  UserPoolId:
+    Value: !Ref UserPool
+  UserPoolClientId:
+    Value: !Ref UserPoolClient
+  ProcessingQueueUrl:
+    Value: !Ref ProcessingQueue
+  ProcessingQueueArn:
+    Value: !GetAtt ProcessingQueue.Arn
